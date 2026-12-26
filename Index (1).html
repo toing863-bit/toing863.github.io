@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<base target="_top">
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,Arial,sans-serif;background:#f1f5f2;color:#17261d;font-size:15px}
+header{background:#0b6b3a;color:#fff;text-align:center;padding:20px 16px}
+header img{max-height:84px;background:#fff;border-radius:8px;padding:4px}
+header h1{font-size:20px;margin:8px 0 2px}
+header p{margin:2px}
+main{max-width:760px;margin:0 auto;padding:16px}
+nav{display:flex;gap:8px;margin-bottom:14px}
+nav button{flex:1}
+.kartu{background:#fff;border:1px solid #d5e0d9;border-radius:10px;padding:16px;margin-bottom:14px}
+h2{font-size:17px;margin:0 0 10px;color:#0b6b3a}
+label{display:block;margin:10px 0 4px;font-weight:600}
+input,select,textarea{width:100%;padding:9px;border:1px solid #b7c7bd;border-radius:7px;font:inherit;background:#fff;color:inherit}
+input[type=checkbox]{width:auto}
+button{padding:10px 14px;border:0;border-radius:7px;background:#0b6b3a;color:#fff;font:inherit;font-weight:600;cursor:pointer}
+button.sekunder{background:#dce8e0;color:#0b4a29}
+button:disabled{opacity:.55;cursor:wait}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:0 14px}
+.bintang{color:#b3261e}
+#pesan{position:sticky;bottom:8px;padding:12px;border-radius:8px;background:#fde8e6;color:#8c1d18;border:1px solid #f2b8b5}
+.sembunyi{display:none}
+.info{white-space:pre-line}
+</style>
+</head>
+<body>
+<header><div id="logo"></div><h1 id="judul">Memuat...</h1><p id="sub"></p></header>
+<main>
+  <nav>
+    <button id="navDaftar">Daftar Baru</button>
+    <button id="navCek" class="sekunder">Cek Status / Unduh Bukti</button>
+  </nav>
+
+  <section id="hDaftar">
+    <div class="kartu info sembunyi" id="pengumuman"></div>
+    <div class="kartu sembunyi" id="tutup"><h2>Pendaftaran belum dibuka atau sudah ditutup</h2><p>Silakan pantau informasi dari panitia.</p></div>
+    <form id="form" class="sembunyi" autocomplete="off">
+      <div id="bagian"></div>
+      <div class="kartu"><h2>Unggah Berkas</h2><p>Format JPG, PNG, atau PDF (foto siswa JPG/PNG). Maksimal 2 MB per berkas.</p><div id="berkas"></div></div>
+      <div class="kartu">
+        <label><input type="checkbox" required> Saya menyatakan data dan berkas yang dikirim adalah benar, dan menyetujui penggunaannya untuk keperluan PPDB.</label>
+        <p><button id="kirim">Kirim Pendaftaran</button></p>
+      </div>
+    </form>
+    <div class="kartu sembunyi" id="sukses">
+      <h2>Pendaftaran berhasil dikirim</h2>
+      <p>No. Pendaftaran: <b id="sNo"></b><br>Kode Akses: <b id="sKode"></b></p>
+      <p><b>Catat atau foto kedua nomor ini.</b> Keduanya diperlukan untuk cek status.</p>
+      <button id="sBukti">Unduh Bukti Pendaftaran (PDF)</button>
+    </div>
+  </section>
+
+  <section id="hCek" class="sembunyi">
+    <div class="kartu">
+      <h2>Cek Status Pendaftaran</h2>
+      <label>No. Pendaftaran</label><input id="cNo" placeholder="PPDB-2027-0001">
+      <label>Kode Akses</label><input id="cKode" inputmode="numeric">
+      <p><button id="cTombol">Cek Status</button></p>
+    </div>
+    <div class="kartu sembunyi" id="hasil"></div>
+  </section>
+
+  <div id="pesan" class="sembunyi" role="alert"></div>
+</main>
+<script>
+var AWAL, MAKS = 2 * 1024 * 1024;
+function $(id){ return document.getElementById(id); }
+function el(tag, teks, attr){
+  var e = document.createElement(tag);
+  if (teks) e.textContent = teks;
+  for (var k in (attr || {})) e.setAttribute(k, attr[k]);
+  return e;
+}
+function pesan(t){ $('pesan').textContent = t || ''; $('pesan').classList.toggle('sembunyi', !t); }
+function server(nama, args, ok, tombol){
+  pesan('');
+  if (tombol) tombol.disabled = true;
+  var r = google.script.run
+    .withSuccessHandler(function(h){ if (tombol) tombol.disabled = false; ok(h); })
+    .withFailureHandler(function(e){ if (tombol) tombol.disabled = false; pesan(e.message.replace(/^Error: /,'')); });
+  r[nama].apply(r, args);
+}
+function unduh(f){
+  var bin = atob(f.data), a = new Uint8Array(bin.length);
+  for (var i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
+  var link = el('a', '', {href: URL.createObjectURL(new Blob([a], {type: f.mime})), download: f.nama});
+  document.body.appendChild(link); link.click(); link.remove();
+}
+/* Gambar besar diperkecil otomatis agar di bawah 2 MB */
+function baca(file){
+  return new Promise(function(ok, gagal){
+    function kirim(blob){
+      if (blob.size > MAKS) return gagal(new Error(file.name + ': ukuran melebihi 2 MB.'));
+      var r = new FileReader();
+      r.onload = function(){ ok({mime: blob.type, data: r.result.split(',')[1]}); };
+      r.onerror = function(){ gagal(new Error('Gagal membaca ' + file.name)); };
+      r.readAsDataURL(blob);
+    }
+    if (file.size <= MAKS || !/^image\//.test(file.type)) return kirim(file);
+    var img = new Image();
+    img.onload = function(){
+      var s = Math.min(1, 1800 / Math.max(img.width, img.height));
+      var c = document.createElement('canvas');
+      c.width = img.width * s; c.height = img.height * s;
+      var x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0,0,c.width,c.height);
+      x.drawImage(img, 0, 0, c.width, c.height);
+      c.toBlob(kirim, 'image/jpeg', 0.85);
+    };
+    img.onerror = function(){ gagal(new Error(file.name + ': gambar tidak bisa dibaca.')); };
+    img.src = URL.createObjectURL(file);
+  });
+}
+function isianElemen(f){
+  var k = f[0], tipe = f[2], e;
+  if (tipe === 'select') {
+    e = el('select'); e.appendChild(el('option', '-- pilih --', {value: ''}));
+    f[4].forEach(function(o){ e.appendChild(el('option', o, {value: o})); });
+  } else if (tipe === 'textarea') e = el('textarea', '', {rows: 2});
+  else {
+    e = el('input', '', {type: tipe === 'date' ? 'date' : tipe === 'hp' ? 'tel' : 'text'});
+    if (tipe === 'angka') { e.setAttribute('inputmode','numeric'); e.setAttribute('maxlength', f[4]); e.setAttribute('pattern', '\\d{' + f[4] + '}'); e.title = f[4] + ' digit angka'; }
+  }
+  e.name = k; e.id = 'f_' + k; if (f[3]) e.required = true;
+  return e;
+}
+function labelnya(teks, wajib, untuk){
+  var l = el('label', teks, {for: untuk});
+  if (wajib) l.appendChild(el('span', ' *', {'class': 'bintang'}));
+  return l;
+}
+function mulai(d){
+  AWAL = d;
+  var l = d.lembaga;
+  $('judul').textContent = 'Penerimaan Siswa Baru ' + l.nama;
+  $('sub').textContent = 'Tahun Pelajaran ' + l.tahun + (l.alamat ? ' · ' + l.alamat : '');
+  if (d.logo) $('logo').appendChild(el('img', '', {src: d.logo, alt: 'Logo madrasah'}));
+  if (l.pengumuman) { $('pengumuman').textContent = l.pengumuman; $('pengumuman').classList.remove('sembunyi'); }
+  if (!d.buka) return $('tutup').classList.remove('sembunyi');
+  d.bagian.forEach(function(b){
+    var kartu = el('div', '', {'class': 'kartu'}), grid = el('div', '', {'class': 'grid'});
+    kartu.appendChild(el('h2', b.judul)); kartu.appendChild(grid);
+    b.isian.forEach(function(f){
+      var w = el('div'); w.appendChild(labelnya(f[1], f[3], 'f_' + f[0])); w.appendChild(isianElemen(f)); grid.appendChild(w);
+    });
+    $('bagian').appendChild(kartu);
+  });
+  d.berkas.forEach(function(b){
+    $('berkas').appendChild(labelnya(b[1], b[2], 'u_' + b[0]));
+    var i = el('input', '', {type: 'file', id: 'u_' + b[0], accept: b[0] === 'foto' ? 'image/jpeg,image/png' : 'image/jpeg,image/png,application/pdf'});
+    if (b[2]) i.required = true;
+    $('berkas').appendChild(i);
+  });
+  var jenjang = $('f_jenjang'), nsm = $('f_nsm');
+  jenjang.onchange = function(){ nsm.required = jenjang.value === 'MI'; nsm.disabled = jenjang.value === 'SD'; if (nsm.disabled) nsm.value = ''; };
+  $('form').classList.remove('sembunyi');
+}
+$('form').onsubmit = function(ev){
+  ev.preventDefault();
+  var data = {}, files = {}, tombol = $('kirim');
+  AWAL.bagian.forEach(function(b){ b.isian.forEach(function(f){ data[f[0]] = $('f_' + f[0]).value; }); });
+  tombol.disabled = true; tombol.textContent = 'Mengirim, mohon tunggu...'; pesan('');
+  function pulih(){ tombol.disabled = false; tombol.textContent = 'Kirim Pendaftaran'; }
+  Promise.all(AWAL.berkas.map(function(b){
+    var f = $('u_' + b[0]).files[0];
+    return f ? baca(f).then(function(h){ files[b[0]] = h; }) : null;
+  })).then(function(){
+    google.script.run.withSuccessHandler(function(h){
+      pulih(); $('form').classList.add('sembunyi'); $('sukses').classList.remove('sembunyi');
+      $('sNo').textContent = h.noDaftar; $('sKode').textContent = h.kode;
+      $('sBukti').onclick = function(){ server('unduhBukti', [h.noDaftar, h.kode], unduh, this); };
+      window.scrollTo(0, 0);
+    }).withFailureHandler(function(e){ pulih(); pesan(e.message.replace(/^Error: /,'')); }).daftar(data, files);
+  }).catch(function(e){ pulih(); pesan(e.message); });
+};
+function tampilStatus(s, no, kode){
+  var h = $('hasil'); h.textContent = ''; h.classList.remove('sembunyi');
+  h.appendChild(el('h2', s.nama + ' (' + s.noDaftar + ')'));
+  h.appendChild(el('p', 'Status: ' + s.status));
+  if (s.catatan) h.appendChild(el('p', 'Catatan panitia: ' + s.catatan));
+  var b = el('button', 'Unduh Bukti Pendaftaran (PDF)');
+  b.onclick = function(){ server('unduhBukti', [no, kode], unduh, b); };
+  h.appendChild(b);
+  h.appendChild(el('p', 'Berkas (bisa disusulkan atau diperbaiki di sini):'));
+  s.berkas.forEach(function(x){
+    h.appendChild(el('label', x.label + (x.ada ? ' — sudah diunggah' : ' — belum diunggah')));
+    var i = el('input', '', {type: 'file', accept: x.kunci === 'foto' ? 'image/jpeg,image/png' : 'image/jpeg,image/png,application/pdf'});
+    i.onchange = function(){
+      if (!i.files[0]) return;
+      i.disabled = true;
+      baca(i.files[0]).then(function(f){
+        google.script.run.withSuccessHandler(function(n){ tampilStatus(n, no, kode); })
+          .withFailureHandler(function(e){ i.disabled = false; pesan(e.message.replace(/^Error: /,'')); })
+          .unggahSusulan(no, kode, x.kunci, f);
+      }).catch(function(e){ i.disabled = false; pesan(e.message); });
+    };
+    h.appendChild(i);
+  });
+}
+$('cTombol').onclick = function(){
+  var no = $('cNo').value, kode = $('cKode').value;
+  server('cekStatus', [no, kode], function(s){ tampilStatus(s, no, kode); }, this);
+};
+function pindah(cek){
+  pesan('');
+  $('hCek').classList.toggle('sembunyi', !cek); $('hDaftar').classList.toggle('sembunyi', cek);
+  $('navCek').className = cek ? '' : 'sekunder'; $('navDaftar').className = cek ? 'sekunder' : '';
+}
+$('navDaftar').onclick = function(){ pindah(false); };
+$('navCek').onclick = function(){ pindah(true); };
+server('getAwal', [], mulai);
+</script>
+</body>
+</html>
